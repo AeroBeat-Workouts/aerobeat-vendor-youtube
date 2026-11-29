@@ -71,6 +71,9 @@ upgrades regenerate from stored audio and never contact YouTube.
   Sparks share the home Charter connection.
 - **Layout:** `audio/<videoId>/audio.<ext>` (original stream, not re-encoded) plus
   `meta.json`; `state/rate.json` holds the shared hourly count.
+- **Copy to spark-d from pico, chip, cookie or byte, never from another Spark.** spark-a's
+  key on spark-d is deliberately locked to a Spark Center status probe, so Spark-to-Spark
+  sessions only print `RANK_STATUS_UNAVAILABLE`. Don't change it.
 - **Tools on spark-d:** `~/aerobeat-audio/tools/node` (Node 22) and
   `~/aerobeat-audio/tools/ytvenv` (yt-dlp 2026.11.23). Update yt-dlp routinely.
 - **Seed:** put ids or URLs in a file, then on spark-d:
