@@ -1,0 +1,10 @@
+{
+  "name": "@aerobeat/vendor-youtube",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Server-side YouTube audio provider for the AeroBeat generative map service (yt-dlp).",
+  "engines": { "node": ">=22" },
+  "exports": { ".": "./src/index.js" },
+  "scripts": { "test": "node scripts/run-tests.js" }
+}
