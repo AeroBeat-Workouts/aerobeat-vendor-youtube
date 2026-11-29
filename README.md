@@ -76,6 +76,7 @@ upgrades regenerate from stored audio and never contact YouTube.
   sessions only print `RANK_STATUS_UNAVAILABLE`. Don't change it.
 - **Tools on spark-d:** `~/aerobeat-audio/tools/node` (Node 22) and
   `~/aerobeat-audio/tools/ytvenv` (yt-dlp 2026.11.23). Update yt-dlp routinely.
+- **Set up or update a host:** from pico, `ops/setup-mirror-host.sh derrick@dgx-spark-d` (idempotent; keeps existing audio).
 - **Seed:** put ids or URLs in a file, then on spark-d:
   `setsid nohup bash ~/aerobeat-audio/seed.sh $HOME/aerobeat-audio/ids.txt > seed.log 2>&1 &`
   It skips what is already stored and waits out the 120/hour cap.
