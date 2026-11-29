@@ -61,6 +61,29 @@ Practical consequences:
 - Label the feature experimental. Failures surface as `rate_limited` or
   `provider_unavailable`.
 
+## Audio mirror (backfill)
+
+Popular YouTube audio is downloaded once on the home network and kept, so bsgen
+upgrades regenerate from stored audio and never contact YouTube.
+
+- **Where:** spark-d, `~/aerobeat-audio` (approved by the Spark Center Coordinator,
+  2026-11-29: CPU and network only, never GPU work there without a window). All four
+  Sparks share the home Charter connection.
+- **Layout:** `audio/<videoId>/audio.<ext>` (original stream, not re-encoded) plus
+  `meta.json`; `state/rate.json` holds the shared hourly count.
+- **Tools on spark-d:** `~/aerobeat-audio/tools/node` (Node 22) and
+  `~/aerobeat-audio/tools/ytvenv` (yt-dlp 2026.11.23). Update yt-dlp routinely.
+- **Seed:** put ids or URLs in a file, then on spark-d:
+  `setsid nohup bash ~/aerobeat-audio/seed.sh $HOME/aerobeat-audio/ids.txt > seed.log 2>&1 &`
+  It skips what is already stored and waits out the 120/hour cap.
+- **Verified 2026-11-29:** two real videos seeded, a rerun skipped them, and the stored
+  Opus audio decodes (213.06 s).
+
+**Moving to a NAS later:** stop seeding, copy `~/aerobeat-audio/audio` and `state` to
+the NAS, and pass the NAS path as `--root` (or `createYouTubeMirror({ root })`).
+Nothing else references the location. Keep the downloading machine on home broadband,
+whether that's the NAS itself or a Spark writing to the NAS mount.
+
 ## Tests
 
 `npm test` replaces yt-dlp with a fake that writes real audio, because a live download
