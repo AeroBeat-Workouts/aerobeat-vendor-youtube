@@ -82,13 +82,20 @@ function fail(code, message) {
  * @param {string} [options.ytDlp]       yt-dlp executable
  * @param {string} [options.workRoot]    where transient audio is written
  * @param {number} [options.timeoutMs]
+ * @param {string[]} [options.jsRuntimes]  e.g. ["node"]. Current yt-dlp needs a JS
+ *   runtime to pass YouTube's player challenges.
+ * @param {ReturnType<typeof import("./mirror.js").createYouTubeMirror>} [options.mirror]
+ *   Local audio mirror. Read first; a hit never touches YouTube.
+ * @param {boolean} [options.writeThrough]  Store live downloads in the mirror.
+ * @param {ReturnType<typeof import("./mirror.js").createHourlyLimiter>} [options.limiter]
+ *   Caps live YouTube requests per hour; over the cap is `rate_limited`.
  * @param {string} [options.cookiesFile]  Netscape cookies file for an account dedicated
  *   to this service. YouTube blocks datacenter and many home IPs with a bot check
  *   ("Sign in to confirm you're not a bot") unless a signed-in session is supplied.
  * @param {(file: string, args: string[], opts: object) => Promise<{stdout: string, stderr: string}>} [options.exec]
  *   Injected for tests.
  */
-export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir(), "aerobeat-youtube"), timeoutMs = 300_000, cookiesFile, exec } = {}) {
+export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir(), "aerobeat-youtube"), timeoutMs = 300_000, cookiesFile, jsRuntimes, mirror, writeThrough = false, limiter, exec } = {}) {
   const runner = exec ?? ((file, args, opts) => run(file, args, /** @type {any} */ (opts)));
 
   /**
@@ -96,7 +103,10 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
    */
   async function ytdlp(args) {
     try {
-      const auth = cookiesFile ? ["--cookies", cookiesFile] : [];
+      const auth = [
+        ...(cookiesFile ? ["--cookies", cookiesFile] : []),
+        ...(jsRuntimes?.length ? ["--js-runtimes", jsRuntimes.join(",")] : []),
+      ];
       const { stdout } = await runner(ytDlp, ["--no-playlist", "--no-warnings", ...auth, ...args], {
         timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
@@ -106,6 +116,42 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
       const stderr = String(/** @type {{stderr?: unknown}} */ (error).stderr ?? /** @type {Error} */ (error).message ?? "");
       throw fail(classifyYtDlpError(stderr), `yt-dlp failed: ${stderr.trim().split("\n").at(-1) ?? "unknown error"}`);
     }
+  }
+
+  /** @type {Map<string, {title: string, uploader: string, durationSeconds: number}>} */
+  const lastInfo = new Map();
+
+  async function spend() {
+    if (!limiter) return;
+    const slot = await limiter.take();
+    if (!slot.ok) throw fail("rate_limited", `YouTube download cap reached; retry in ${Math.ceil(slot.retryAfterMs / 60000)} min`);
+  }
+
+  /** @type {string | null} */
+  let versionCache = null;
+  async function version() {
+    if (versionCache) return versionCache;
+    try {
+      versionCache = String((await runner(ytDlp, ["--version"], { timeout: 30_000 })).stdout).trim();
+    } catch {
+      versionCache = "unknown";
+    }
+    return versionCache;
+  }
+
+  /** @param {string} id @param {string} title @param {string} uploader @param {number} seconds */
+  function metaFrom(id, title, uploader, seconds) {
+    return {
+      ref: { provider: "youtube", mapId: id },
+      title: title || "unknown",
+      artist: uploader || "unknown",
+      bpm: null,
+      durationSeconds: seconds,
+      difficulties: [],
+      // Identity is the id and length. Mirror and live paths produce the same digest,
+      // so a mirrored song and a fresh download hit the same cache entry.
+      archiveDigest: createHash("sha256").update(`youtube:${id}:${seconds}`).digest("hex"),
+    };
   }
 
   /** @param {{provider: string, mapId: string}} ref */
@@ -125,6 +171,9 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
      */
     async resolve(ref) {
       const id = idOf(ref);
+      const hit = mirror ? await mirror.get(id) : null;
+      if (hit) return metaFrom(id, hit.title, hit.uploader, hit.durationSeconds);
+      await spend();
       const out = await ytdlp(["--skip-download", "--print", "%(id)s\t%(title)s\t%(uploader)s\t%(duration)s\t%(is_live)s", "--", id]);
       const [vid, title, uploader, duration, isLive] = out.trim().split("\n").at(-1)?.split("\t") ?? [];
       if (vid !== id) throw fail("provider_unavailable", "yt-dlp returned unexpected metadata");
@@ -132,15 +181,8 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
       const seconds = Number(duration);
       if (!Number.isFinite(seconds) || seconds <= 0) throw fail("audio_unavailable", "video has no usable duration");
       if (seconds > MAX_DURATION_SECONDS) throw fail("invalid_request", `video is ${Math.round(seconds)} s; the limit is ${MAX_DURATION_SECONDS} s`);
-      return {
-        ref: { provider: "youtube", mapId: id },
-        title: title || "unknown",
-        artist: uploader || "unknown",
-        bpm: null,
-        durationSeconds: seconds,
-        difficulties: [],
-        archiveDigest: createHash("sha256").update(`youtube:${id}:${seconds}`).digest("hex"),
-      };
+      lastInfo.set(id, { title: title || "unknown", uploader: uploader || "unknown", durationSeconds: seconds });
+      return metaFrom(id, title, uploader, seconds);
     },
 
     /**
@@ -150,6 +192,12 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
      */
     async audio(ref) {
       const id = idOf(ref);
+      const hit = mirror ? await mirror.get(id) : null;
+      if (hit) {
+        // Mirror files are the long-lived copy: dispose must never delete them.
+        return { path: hit.path, kind: /** @type {const} */ ("audio"), deliverAudio: true, sha256: hit.sha256, async dispose() {} };
+      }
+      await spend();
       const dir = join(workRoot, `${id}-${Date.now()}`);
       await mkdir(dir, { recursive: true });
       await ytdlp(["-f", "bestaudio", "--max-filesize", "100M", "-o", join(dir, "audio.%(ext)s"), "--", id]);
@@ -158,6 +206,10 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
       const path = join(dir, file);
       const bytes = await readFile(path);
       if (bytes.byteLength === 0) throw fail("audio_unavailable", "downloaded audio is empty");
+      if (mirror && writeThrough) {
+        const info = lastInfo.get(id) ?? (await this.resolve(ref), lastInfo.get(id));
+        if (info) await mirror.put(id, path, { ...info, ytDlpVersion: await version() });
+      }
       return {
         path,
         kind: /** @type {const} */ ("audio"),
@@ -170,3 +222,5 @@ export function createYouTubeProvider({ ytDlp = "yt-dlp", workRoot = join(tmpdir
     },
   };
 }
+
+export { createYouTubeMirror, createHourlyLimiter } from "./mirror.js";
