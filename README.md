@@ -93,3 +93,14 @@ whether that's the NAS itself or a Spark writing to the NAS mount.
 `npm test` replaces yt-dlp with a fake that writes real audio, because a live download
 cannot run from our hosts. The end-to-end test in `aerobeat-e2e-testing`
 (`youtube-delivered-audio.test.js`) runs it through the real pipeline, stores and API.
+
+## License
+
+The code is [MIT](LICENSE), Copyright (c) 2026 Gambit Games LLC.
+
+Third-party files keep their own licenses:
+
+- yt-dlp (Unlicense), an external tool installed separately.
+- YouTube audio belongs to its owners and is not committed here.
+
+AeroBeat, the AeroBeat logo and AeroBeat art are trademarks of Gambit Games LLC. The open-source license covers the code only and grants no right to use the AeroBeat name or branding; forks must use a different name.

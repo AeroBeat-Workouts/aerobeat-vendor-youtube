@@ -1,6 +1,7 @@
 {
   "name": "@aerobeat/vendor-youtube",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Server-side YouTube audio provider for the AeroBeat generative map service (yt-dlp).",
